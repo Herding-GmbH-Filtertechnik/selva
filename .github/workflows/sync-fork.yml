@@ -1,18 +1,90 @@
 name: Fork mit Original synchronisieren
 
+# Gleicht ALLE Branches von VektorNode/selva in diesen Fork ab - per git,
+# ohne GitHubs Fork-Funktion (gh repo sync / merge-upstream).
+#
+# - main:          Upstream wird hineingemergt, eigene Commits (z. B. diese Datei) bleiben.
+#                  Bei einem Merge-Konflikt bricht der Lauf ab -> von Hand loesen.
+# - alle anderen:  1:1 auf den Upstream-Stand gesetzt (force). Gleichnamige Branches im
+#                  Fork werden dabei ueberschrieben -> eigene Arbeit nur in Branches mit
+#                  eigenem Namen (z. B. herding/...), die werden nie angefasst.
+#
+# Voraussetzung: Secret SYNC_TOKEN = Fine-grained PAT nur fuer dieses Repo mit
+# Contents: Read and write + Workflows: Read and write (GITHUB_TOKEN darf keine
+# Dateien unter .github/workflows pushen, und Upstream aendert die oft).
+
 on:
   schedule:
-    - cron: '0 3 * * *'   # jeden Tag um 3:00 Uhr (UTC)
-  workflow_dispatch:      # erlaubt zusätzlich den Start per Knopfdruck
+    - cron: '0 3 * * *' # taeglich 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      prune:
+        description: 'Branches loeschen, die es bei VektorNode nicht mehr gibt (nur ehemals gespiegelte)'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: sync-fork
+  cancel-in-progress: false
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UPSTREAM: https://github.com/VektorNode/selva.git
+      DEFAULT_BRANCH: main
     steps:
-      - name: main mit VektorNode/selva abgleichen
-        run: gh repo sync ${{ github.repository }} --branch main
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Alle Branches mit VektorNode/selva abgleichen
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRUNE: ${{ inputs.prune || 'false' }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-herding"
+          git config user.email "github@herding.de"
+
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags --prune upstream '+refs/heads/*:refs/remotes/upstream/*'
+          git fetch --no-tags --prune origin   '+refs/heads/*:refs/remotes/origin/*'
+
+          # 1) main: Upstream hineinmergen, eigene Commits behalten
+          git checkout "$DEFAULT_BRANCH"
+          git reset --hard "origin/$DEFAULT_BRANCH"
+          git merge --no-edit "upstream/$DEFAULT_BRANCH"
+          git push origin "$DEFAULT_BRANCH"
+
+          # 2) alle anderen Branches 1:1 spiegeln (neue werden angelegt)
+          refspecs=()
+          while read -r b; do
+            [ "$b" = "HEAD" ] || [ "$b" = "$DEFAULT_BRANCH" ] && continue
+            refspecs+=("+refs/remotes/upstream/$b:refs/heads/$b")
+          done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/upstream/)
+          if [ ${#refspecs[@]} -gt 0 ]; then
+            git push origin "${refspecs[@]}"
+          fi
+          echo "Gespiegelt: ${#refspecs[@]} Branches + $DEFAULT_BRANCH"
+
+          # 3) optional: bei VektorNode geloeschte Branches auch hier loeschen.
+          #    Nur Branches, deren Stand in der Upstream-Historie liegt (= frueher gespiegelt),
+          #    eigene Branches mit eigenen Commits bleiben unangetastet.
+          if [ "$PRUNE" = "true" ]; then
+            while read -r b; do
+              [ "$b" = "HEAD" ] || [ "$b" = "$DEFAULT_BRANCH" ] && continue
+              git show-ref --verify --quiet "refs/remotes/upstream/$b" && continue
+              if git merge-base --is-ancestor "origin/$b" "upstream/$DEFAULT_BRANCH" 2>/dev/null; then
+                echo "Loesche $b (bei VektorNode entfernt)"
+                git push origin --delete "$b"
+              else
+                echo "Behalte $b (eigene Commits)"
+              fi
+            done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin/)
+          fi
