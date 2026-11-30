@@ -1,0 +1,18 @@
+name: Fork mit Original synchronisieren
+
+on:
+  schedule:
+    - cron: '0 3 * * *'   # jeden Tag um 3:00 Uhr (UTC)
+  workflow_dispatch:      # erlaubt zusätzlich den Start per Knopfdruck
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: main mit VektorNode/selva abgleichen
+        run: gh repo sync ${{ github.repository }} --branch main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
