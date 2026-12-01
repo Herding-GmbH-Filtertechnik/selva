@@ -15,7 +15,8 @@ name: Fork mit Original synchronisieren
 
 on:
   schedule:
-    - cron: '0 3 * * *' # taeglich 03:00 UTC
+    - cron: '0 7 * * *'   # 08:00 Uhr MEZ (09:00 MESZ)
+    - cron: '17 14 * * *' # 15:17 Uhr MEZ (16:17 MESZ)
   workflow_dispatch:
     inputs:
       prune:
@@ -38,7 +39,7 @@ jobs:
       UPSTREAM: https://github.com/VektorNode/selva.git
       DEFAULT_BRANCH: main
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
