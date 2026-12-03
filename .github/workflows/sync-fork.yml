@@ -5,9 +5,11 @@ name: Fork mit Original synchronisieren
 #
 # - main:          Upstream wird hineingemergt, eigene Commits (z. B. diese Datei) bleiben.
 #                  Bei einem Merge-Konflikt bricht der Lauf ab -> von Hand loesen.
-# - alle anderen:  1:1 auf den Upstream-Stand gesetzt (force). Gleichnamige Branches im
-#                  Fork werden dabei ueberschrieben -> eigene Arbeit nur in Branches mit
-#                  eigenem Namen (z. B. herding/...), die werden nie angefasst.
+# - alle anderen:  auf den Upstream-Stand gesetzt. Ein gleichnamiger Fork-Branch mit
+#                  eigenen Commits wird NICHT ueberschrieben (nur Warnung im Lauf).
+# - eigene Branches (insbesondere herding/*) werden nie geaendert oder geloescht.
+# - prune (nur Handstart): loescht ausschliesslich dependabot/*-Branches, die es bei
+#                  VektorNode nicht mehr gibt.
 #
 # Voraussetzung: Secret SYNC_TOKEN = Fine-grained PAT nur fuer dieses Repo mit
 # Contents: Read and write + Workflows: Read and write (GITHUB_TOKEN darf keine
@@ -20,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       prune:
-        description: 'Branches loeschen, die es bei VektorNode nicht mehr gibt (nur ehemals gespiegelte)'
+        description: 'Dependabot-Branches loeschen, die es bei VektorNode nicht mehr gibt (eigene Branches nie)'
         type: boolean
         default: false
 
@@ -63,29 +65,37 @@ jobs:
           git merge --no-edit "upstream/$DEFAULT_BRANCH"
           git push origin "$DEFAULT_BRANCH"
 
-          # 2) alle anderen Branches 1:1 spiegeln (neue werden angelegt)
+          # 2) alle anderen Upstream-Branches spiegeln (neue werden angelegt).
+          #    Schutz: herding/* wird nie angefasst; hat ein gleichnamiger Fork-Branch
+          #    eigene Commits (nicht im Upstream-Stand enthalten), wird er NICHT
+          #    ueberschrieben, sondern nur gemeldet.
           refspecs=()
+          skipped=()
           while read -r b; do
             [ "$b" = "HEAD" ] || [ "$b" = "$DEFAULT_BRANCH" ] && continue
+            case "$b" in herding/*) continue ;; esac
+            if git show-ref --verify --quiet "refs/remotes/origin/$b" &&
+               ! git merge-base --is-ancestor "origin/$b" "upstream/$b"; then
+              skipped+=("$b")
+              continue
+            fi
             refspecs+=("+refs/remotes/upstream/$b:refs/heads/$b")
           done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/upstream/)
           if [ ${#refspecs[@]} -gt 0 ]; then
             git push origin "${refspecs[@]}"
           fi
           echo "Gespiegelt: ${#refspecs[@]} Branches + $DEFAULT_BRANCH"
+          for b in "${skipped[@]}"; do
+            echo "::warning::$b NICHT gespiegelt - Fork-Branch hat eigene Commits"
+          done
 
-          # 3) optional: bei VektorNode geloeschte Branches auch hier loeschen.
-          #    Nur Branches, deren Stand in der Upstream-Historie liegt (= frueher gespiegelt),
-          #    eigene Branches mit eigenen Commits bleiben unangetastet.
+          # 3) optional: nur von VektorNode geloeschte Dependabot-Branches entfernen.
+          #    Alle anderen Branches im Fork (insbesondere eigene) werden NIE geloescht.
           if [ "$PRUNE" = "true" ]; then
             while read -r b; do
-              [ "$b" = "HEAD" ] || [ "$b" = "$DEFAULT_BRANCH" ] && continue
+              case "$b" in dependabot/*) ;; *) continue ;; esac
               git show-ref --verify --quiet "refs/remotes/upstream/$b" && continue
-              if git merge-base --is-ancestor "origin/$b" "upstream/$DEFAULT_BRANCH" 2>/dev/null; then
-                echo "Loesche $b (bei VektorNode entfernt)"
-                git push origin --delete "$b"
-              else
-                echo "Behalte $b (eigene Commits)"
-              fi
+              echo "Loesche $b (bei VektorNode entfernt)"
+              git push origin --delete "$b"
             done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin/)
           fi
