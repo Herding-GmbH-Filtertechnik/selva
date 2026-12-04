@@ -5,10 +5,9 @@
  * so Rhino loads it exactly like a released install. Restart Rhino afterwards.
  *
  * `--skip-build` reinstalls the last build. `--dev` also drops the marker that makes this a
- * development install: a log at <LocalAppData>/Selva/dev/selva.log (`pnpm plugin:logs`), a file per
- * live session that `pnpm plugin:session`, `lab:record` and `bridge-drive` connect through, and
- * the Selva app, which `--dev` builds into the package. A plain install wipes the version folder,
- * so it turns all of that off again.
+ * development install: a log at <LocalAppData>/Selva/dev/selva.log (`pnpm plugin:logs`) and a file
+ * per live session that `pnpm plugin:session`, `lab:record` and `bridge-drive` connect through.
+ * A plain install wipes the version folder, so it turns both off again.
  */
 
 import { execSync } from 'child_process';
@@ -57,17 +56,23 @@ const version = readPluginVersion();
 
 const dev = process.argv.includes('--dev');
 
-const lockers = runningLockers();
-if (lockers.length > 0) {
-	console.error(`${lockers.join(', ')} running and locking Selva.gha. Close and rerun.`);
-	process.exit(1);
+function exitIfLocked() {
+	const lockers = runningLockers();
+	if (lockers.length > 0) {
+		console.error(`${lockers.join(', ')} running and locking Selva.gha. Close and rerun.`);
+		process.exit(1);
+	}
 }
 
+exitIfLocked();
+
 if (!process.argv.includes('--skip-build')) {
-	execSync(`pnpm run build:plugin${dev ? ' --with-app' : ''}`, {
+	execSync('pnpm run build:plugin', {
 		cwd: projectRoot,
 		stdio: 'inherit'
 	});
+	// Rhino or Compute may have started during the build.
+	exitIfLocked();
 }
 
 for (const { staging, rhino } of targets) {

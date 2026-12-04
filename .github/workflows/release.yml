@@ -31,10 +31,12 @@ jobs:
   # trigger of its own. Main keeps the inline gate in `release`.
   test:
     if: github.ref == 'refs/heads/beta'
-    # actions: read lets test.yml's `changes` job find the last green beta run.
+    # actions: read lets test.yml's `changes` job find the last green beta run;
+    # it asks for pull-requests: read too, and a called workflow can't exceed its caller.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     uses: ./.github/workflows/test.yml
 
   release:
@@ -380,7 +382,10 @@ jobs:
   # `published`, and every later run sees the versions already on npm.
   sync-beta:
     needs: release
+    # The status check must be explicit: the implicit success() also counts `test`, which main
+    # always skips, and skips this job with it.
     if: >-
+      !cancelled() && needs.release.result == 'success' &&
       github.ref == 'refs/heads/main' && (
         needs.release.outputs.published == 'true' ||
         (needs.release.outputs.should_run == 'false' &&
